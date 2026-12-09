@@ -15,5 +15,6 @@ export function parseRateLimitHeaders(headers: HeaderSource): RateLimitHeaders |
   const limit = parseNonNegativeInt(headers.get('X-Rate-Limit-Limit'));
   const resetEpochS = parseNonNegativeInt(headers.get('X-Rate-Limit-Reset'));
   if (remaining === null || limit === null || resetEpochS === null) return null;
+  if (remaining > limit) return null;
   return { remaining, limit, resetEpochS };
 }

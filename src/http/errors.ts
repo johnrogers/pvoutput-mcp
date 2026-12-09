@@ -2,6 +2,7 @@ import type { Endpoint, RateLimitHeaders } from './client.js';
 
 export type PvoutputErrorCode =
   | 'unauthorized'
+  | 'forbidden'
   | 'rate_limited'
   | 'bad_request'
   | 'server'
@@ -9,7 +10,7 @@ export type PvoutputErrorCode =
   | 'timeout'
   | 'unparsable';
 
-type MessageKey = PvoutputErrorCode | 'forbidden' | 'redirect';
+type MessageKey = PvoutputErrorCode | 'redirect';
 
 const MESSAGES: Record<MessageKey, string> = {
   unauthorized:
@@ -24,7 +25,10 @@ const MESSAGES: Record<MessageKey, string> = {
   unparsable: 'PVOutput returned a response that could not be read.',
 };
 
-const NO_DATA_TEXTS = ['No status found', 'No system or data found'];
+const NO_DATA_TEXTS: Partial<Record<Endpoint, string>> = {
+  getstatus: 'Bad request 400: No status found',
+  getoutput: 'Bad request 400: No system or data found',
+};
 
 export class PvoutputError extends Error {
   readonly code: PvoutputErrorCode;
@@ -46,12 +50,12 @@ export function mapError(
   body: string,
   rl: RateLimitHeaders | null,
 ): PvoutputError | 'nodata' {
-  if (status === 400 && NO_DATA_TEXTS.some((text) => body.includes(text))) return 'nodata';
+  if (status === 400 && body.trim() === NO_DATA_TEXTS[endpoint]) return 'nodata';
   if (status === 401) return new PvoutputError('unauthorized', endpoint, rl);
   if (status === 403) {
-    return /exceed/i.test(body)
-      ? new PvoutputError('rate_limited', endpoint, rl)
-      : new PvoutputError('unauthorized', endpoint, rl, 'forbidden');
+    // The 403 texts are unverified, so fail closed: blocking getstatistic until the reset costs little.
+    const rateLimited = endpoint === 'getstatistic' || /exceed/i.test(body) || rl?.remaining === 0;
+    return new PvoutputError(rateLimited ? 'rate_limited' : 'forbidden', endpoint, rl);
   }
   if (status === 429) return new PvoutputError('rate_limited', endpoint, rl);
   if (status >= 300 && status < 400) return new PvoutputError('network', endpoint, rl, 'redirect');
