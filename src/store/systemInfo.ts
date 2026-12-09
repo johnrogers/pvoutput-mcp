@@ -2,6 +2,13 @@ import { parseSystem, type SystemInfo } from '../parse/system.js';
 import { DAY_MS, fetchOnce, HOUR_MS, type StoreContext } from './context.js';
 import { type Meta, MetaBuilder } from './meta.js';
 
+export function storedSystemInfo(ctx: Pick<StoreContext, 'cache' | 'keyId' | 'systemId'>): SystemInfo | null {
+  const row = ctx.cache.prepare('SELECT json FROM system_info WHERE key_id = ? AND system_id = ?').get(ctx.keyId, ctx.systemId) as
+    | { json: string }
+    | undefined;
+  return row ? (JSON.parse(row.json) as SystemInfo) : null;
+}
+
 export async function getSystemInfo(ctx: StoreContext): Promise<{ info: SystemInfo | null; meta: Meta }> {
   const meta = new MetaBuilder(ctx);
   const select = ctx.cache.prepare('SELECT json, fetched_at_ms FROM system_info WHERE key_id = ? AND system_id = ?');
