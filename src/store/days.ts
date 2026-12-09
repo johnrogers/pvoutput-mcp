@@ -1,6 +1,6 @@
 import { immediate } from '../db/open.js';
 import { type DayOutput, parseDayOutputs } from '../parse/output.js';
-import { addDays, assertDate, daysBetween, eachDate, toApiDate, todayIn } from '../time.js';
+import { addDays, assertDate, daysBetween, eachDate, toApiDate, todayIn, wasSettledWhenFetched } from '../time.js';
 import { DAY_MS, fetchOnce, HOUR_MS, type StoreContext } from './context.js';
 import { contiguousRanges, type Meta, MetaBuilder } from './meta.js';
 
@@ -23,10 +23,10 @@ function loadDays(ctx: StoreContext, from: string, to: string): Map<string, DayR
   return new Map(rows.map((r) => [r.date, { status: r.status, json: r.json, fetchedAtMs: Number(r.fetched_at_ms) }]));
 }
 
-function isDue(row: DayRow | undefined, date: string, today: string, nowMs: number): boolean {
+function isDue(row: DayRow | undefined, date: string, today: string, nowMs: number, tz: string): boolean {
   if (row === undefined) return true;
   const age = nowMs - row.fetchedAtMs;
-  if (date >= addDays(today, -PROVISIONAL_DAYS)) return age > HOUR_MS;
+  if (date >= addDays(today, -PROVISIONAL_DAYS) || !wasSettledWhenFetched(date, tz, row.fetchedAtMs)) return age > HOUR_MS;
   // Catches an uploader that comes back and backfills recent days.
   if (row.status === 'absent' && date >= addDays(today, -RECENT_ABSENT_DAYS)) return age > DAY_MS;
   return age > 30 * DAY_MS;
@@ -80,12 +80,17 @@ export async function getDays(
   const dates = eachDate(from, end);
   const before = loadDays(ctx, from, end);
   const nowMs = ctx.clock();
-  const due = dates.filter((d) => opts.refresh || isDue(before.get(d), d, today, nowMs));
+  const due = dates.filter((d) => opts.refresh || isDue(before.get(d), d, today, nowMs, ctx.tz));
   const refreshed = new Set<string>();
   for (const w of planWindows(due)) {
     const outcome = await fetchOnce(ctx, 'getoutput', { df: toApiDate(w.from), dt: toApiDate(w.to), limit: String(WINDOW_DAYS) }, parseDayOutputs);
     if (outcome.kind === 'failed') {
       meta.failed(outcome);
+      break;
+    }
+    // An empty 200 is not a verified PVOutput reply, so it must not mark the window absent.
+    if (outcome.kind === 'ok' && outcome.value.length === 0) {
+      meta.failed({ kind: 'failed', retryAfterMs: null, message: 'PVOutput returned an empty reply; stored days were kept' });
       break;
     }
     const returned = outcome.kind === 'ok' ? outcome.value.filter((d) => d.date >= w.from && d.date <= w.to) : [];

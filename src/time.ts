@@ -80,6 +80,10 @@ export function isSettledDay(date: string, tz: string, clock: Clock): boolean {
   return date <= addDays(todayIn(tz, clock), -4);
 }
 
+export function wasSettledWhenFetched(date: string, tz: string, fetchedAtMs: number): boolean {
+  return isSettledDay(date, tz, () => fetchedAtMs);
+}
+
 export function isSettledPeriod(period: string, tz: string, clock: Clock): boolean {
   return isSettledDay(periodBounds(period).to, tz, clock);
 }

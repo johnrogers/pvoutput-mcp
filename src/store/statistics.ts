@@ -1,5 +1,5 @@
 import { parseStatistic, type Statistic } from '../parse/statistic.js';
-import { assertDate, isSettledDay, toApiDate, todayIn } from '../time.js';
+import { assertDate, isSettledDay, toApiDate, todayIn, wasSettledWhenFetched } from '../time.js';
 import { DAY_MS, fetchOnce, HOUR_MS, type StoreContext } from './context.js';
 import { type Meta, MetaBuilder } from './meta.js';
 
@@ -17,7 +17,8 @@ export async function getStatistics(
   );
   const load = () => select.get(ctx.keyId, ctx.systemId, from ?? '', to ?? '') as { json: string; fetched_at_ms: number } | undefined;
   const before = load();
-  const touchesUnsettled = to === undefined || !isSettledDay(to, ctx.tz, ctx.clock);
+  const touchesUnsettled =
+    to === undefined || !isSettledDay(to, ctx.tz, ctx.clock) || (before !== undefined && !wasSettledWhenFetched(to, ctx.tz, Number(before.fetched_at_ms)));
   const limit = touchesUnsettled ? HOUR_MS : 7 * DAY_MS;
 
   if (!before || ctx.clock() - Number(before.fetched_at_ms) > limit) {

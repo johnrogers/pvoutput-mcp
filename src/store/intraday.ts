@@ -1,14 +1,16 @@
 import { immediate } from '../db/open.js';
 import { parseStatusReadings, type StatusReading } from '../parse/status.js';
-import { addDays, assertDate, toApiDate, todayIn } from '../time.js';
+import { addDays, assertDate, toApiDate, todayIn, wasSettledWhenFetched } from '../time.js';
 import { fetchOnce, HOUR_MS, MINUTE_MS, type StoreContext } from './context.js';
 import { type Meta, MetaBuilder } from './meta.js';
 
 const MAX_READINGS = 288;
+const LAST_SLOT = '23:55';
 
-function isFresh(date: string, today: string, ageMs: number): boolean {
+function isFresh(date: string, today: string, nowMs: number, fetchedAtMs: number, tz: string): boolean {
+  const ageMs = nowMs - fetchedAtMs;
   if (date === today) return ageMs <= 5 * MINUTE_MS;
-  if (date >= addDays(today, -3)) return ageMs <= HOUR_MS;
+  if (date >= addDays(today, -3) || !wasSettledWhenFetched(date, tz, fetchedAtMs)) return ageMs <= HOUR_MS;
   return true;
 }
 
@@ -29,7 +31,7 @@ export async function getIntraday(
   const loadDay = () => dayRow.get(ctx.keyId, ctx.systemId, day) as { fetched_at_ms: number } | undefined;
   const before = loadDay();
 
-  if (opts.refresh || !before || !isFresh(day, today, ctx.clock() - Number(before.fetched_at_ms))) {
+  if (opts.refresh || !before || !isFresh(day, today, ctx.clock(), Number(before.fetched_at_ms), ctx.tz)) {
     const outcome = await fetchOnce(
       ctx,
       'getstatus',
@@ -65,7 +67,8 @@ export async function getIntraday(
     .prepare('SELECT json FROM readings WHERE key_id = ? AND system_id = ? AND date = ? ORDER BY time')
     .all(ctx.keyId, ctx.systemId, day) as { json: string }[];
   const readings = rows.map((r) => JSON.parse(r.json) as StatusReading);
-  if (readings.length >= MAX_READINGS) {
+  // 288 readings ending at 23:55 is a whole 5-minute day; ending earlier means the cap cut it short.
+  if (readings.length >= MAX_READINGS && readings.at(-1)!.time < LAST_SLOT) {
     meta.incomplete(`PVOutput returns at most ${MAX_READINGS} readings a day; later readings may be missing`);
   }
   return { readings, meta: meta.build({ from: day, to: day }) };

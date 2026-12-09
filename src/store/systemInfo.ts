@@ -1,5 +1,5 @@
 import { parseSystem, type SystemInfo } from '../parse/system.js';
-import { DAY_MS, fetchOnce, type StoreContext } from './context.js';
+import { DAY_MS, fetchOnce, HOUR_MS, type StoreContext } from './context.js';
 import { type Meta, MetaBuilder } from './meta.js';
 
 export async function getSystemInfo(ctx: StoreContext): Promise<{ info: SystemInfo | null; meta: Meta }> {
@@ -7,7 +7,9 @@ export async function getSystemInfo(ctx: StoreContext): Promise<{ info: SystemIn
   const select = ctx.cache.prepare('SELECT json, fetched_at_ms FROM system_info WHERE key_id = ? AND system_id = ?');
   const load = () => select.get(ctx.keyId, ctx.systemId) as { json: string; fetched_at_ms: number } | undefined;
   const before = load();
-  if (!before || ctx.clock() - Number(before.fetched_at_ms) > DAY_MS) {
+  // Donor status is unknown without rate-limit headers, so such a reply is kept only briefly.
+  const maxAge = before && (JSON.parse(before.json) as SystemInfo).donor === null ? HOUR_MS : DAY_MS;
+  if (!before || ctx.clock() - Number(before.fetched_at_ms) > maxAge) {
     const outcome = await fetchOnce(ctx, 'getsystem', { tz: '1' }, parseSystem);
     if (outcome.kind === 'ok') {
       ctx.cache

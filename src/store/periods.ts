@@ -12,6 +12,7 @@ import {
   previousPeriod,
   toApiDate,
   todayIn,
+  wasSettledWhenFetched,
 } from '../time.js';
 import { DAY_MS, fetchOnce, HOUR_MS, type StoreContext } from './context.js';
 import { type Meta, MetaBuilder, type PeriodCoverage } from './meta.js';
@@ -65,9 +66,12 @@ function isStale(ctx: StoreContext, group: Grouping, cov: CoverageRow | null, fr
   const nowMs = ctx.clock();
   // Unsettled periods are always on the newest page, which may hold no record for them yet.
   const unsettledFrom = periodOf(addDays(today, -3), group);
-  if (toP >= unsettledFrom && (cov === null || nowMs - cov.topFetchedAtMs > UNSETTLED_MS)) return true;
+  if (cov === null) return toP >= unsettledFrom;
+  const unsettledAtTopFetch = periodOf(addDays(todayIn(ctx.tz, () => cov.topFetchedAtMs), -3), group);
+  if (toP >= unsettledAtTopFetch && nowMs - cov.topFetchedAtMs > UNSETTLED_MS) return true;
   return loadPeriods(ctx, group, fromP, toP).some(({ record, fetchedAtMs }) => {
-    const limit = isSettledPeriod(record.period, ctx.tz, ctx.clock) ? SETTLED_MS : UNSETTLED_MS;
+    const settled = isSettledPeriod(record.period, ctx.tz, ctx.clock) && wasSettledWhenFetched(periodBounds(record.period).to, ctx.tz, fetchedAtMs);
+    const limit = settled ? SETTLED_MS : UNSETTLED_MS;
     return nowMs - fetchedAtMs > limit;
   });
 }
@@ -143,7 +147,7 @@ async function fetchHistory(
       coverage = { from: lower, to: currentP, startReached: false, topFetchedAtMs };
     }
     writePage(ctx, group, records, upper, lower, outcome.sentAtMs, coverage);
-    if (startReached || covers(coverage, fromP, toP)) return;
+    if (startReached || (covers(coverage, fromP, toP) && !isStale(ctx, group, coverage, fromP, toP, today))) return;
     upper = previousPeriod(lower!);
     dt = toApiDate(addDays(periodBounds(lower!).from, -1));
   }
@@ -164,7 +168,8 @@ async function getPartialRange(ctx: StoreContext, group: Grouping, from: string,
   );
   const load = () => select.get(ctx.keyId, ctx.systemId, group, from, to) as { json: string; fetched_at_ms: number } | undefined;
   const before = load();
-  const limit = isSettledDay(to, ctx.tz, ctx.clock) ? SETTLED_MS : UNSETTLED_MS;
+  const settled = isSettledDay(to, ctx.tz, ctx.clock) && (!before || wasSettledWhenFetched(to, ctx.tz, Number(before.fetched_at_ms)));
+  const limit = settled ? SETTLED_MS : UNSETTLED_MS;
   if (!before || ctx.clock() - Number(before.fetched_at_ms) > limit) {
     const outcome = await fetchOnce(
       ctx,
