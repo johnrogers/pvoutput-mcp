@@ -2,8 +2,10 @@ import type { Endpoint } from '../http/client.js';
 import { PvoutputError } from '../http/errors.js';
 
 export function splitRecords(body: string): string[][] {
-  const trimmed = body.trim();
+  let trimmed = body.trim();
   if (trimmed === '') return [];
+  // PVOutput may end a record list with one terminating ';'.
+  if (trimmed.length > 1 && trimmed.endsWith(';')) trimmed = trimmed.slice(0, -1);
   return trimmed.split(';').map((record) => record.split(','));
 }
 
@@ -41,7 +43,7 @@ export class FieldReader {
     const value = this.raw(index);
     if (value === null) return null;
     const m = /^(\d{4})(\d{2})(\d{2})$/.exec(value);
-    if (!m || !validMonth(m[2]!) || Number(m[3]) < 1 || Number(m[3]) > 31) throw this.unparsable();
+    if (!m || !validDate(Number(m[1]), Number(m[2]), Number(m[3]))) throw this.unparsable();
     return `${m[1]}-${m[2]}-${m[3]}`;
   }
 
@@ -72,6 +74,13 @@ export class FieldReader {
     if (value === null) throw this.unparsable();
     return value;
   }
+}
+
+function validDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
+  return day <= daysInMonth;
 }
 
 function validMonth(mm: string): boolean {

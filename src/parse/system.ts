@@ -19,7 +19,7 @@ export interface SystemInfo {
   longitude: number | null;
   status_interval_min: number | null;
   timeZone: string | null;
-  donor: boolean;
+  donor: boolean | null;
 }
 
 const BASE_FIELDS = 16;
@@ -47,7 +47,17 @@ export function parseSystem(body: string, rateLimit: RateLimitHeaders | null): S
     latitude: r.number(13),
     longitude: r.number(14),
     status_interval_min: r.number(15),
-    timeZone: fields.length > BASE_FIELDS ? r.text(fields.length - 1) : null,
-    donor: (rateLimit?.limit ?? 0) >= DONOR_RATE_LIMIT,
+    timeZone: fields.length > BASE_FIELDS ? validTimeZone(r.text(fields.length - 1)) : null,
+    donor: rateLimit === null ? null : rateLimit.limit >= DONOR_RATE_LIMIT,
   };
+}
+
+function validTimeZone(zone: string | null): string | null {
+  if (zone === null) return null;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    return zone;
+  } catch {
+    return null;
+  }
 }
