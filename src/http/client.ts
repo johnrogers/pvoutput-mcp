@@ -1,4 +1,4 @@
-import { parseRateLimitHeaders } from '../parse/rateLimit.js';
+import { headersShowExhausted, parseRateLimitHeaders, sanitizeRateLimit } from '../parse/rateLimit.js';
 import { mapError, PvoutputError } from './errors.js';
 
 export type Endpoint = 'getsystem' | 'getoutput' | 'getstatus' | 'getstatistic';
@@ -9,17 +9,25 @@ export interface RateLimitHeaders {
   resetEpochS: number;
 }
 
+export interface ResponseHead {
+  status: number;
+  rateLimit: RateLimitHeaders | null;
+  /** X-Rate-Limit-Remaining was 0, even if the other rate-limit headers were missing or invalid. */
+  exhausted: boolean;
+}
+
 export interface RawResponse {
   status: number;
   body: string;
   rateLimit: RateLimitHeaders | null;
+  exhausted?: boolean;
 }
 
 export type Transport = (
   url: URL,
   headers: Record<string, string>,
   signal: AbortSignal,
-  onRateLimit?: (rateLimit: RateLimitHeaders | null) => void,
+  onHead?: (head: ResponseHead) => void,
 ) => Promise<RawResponse>;
 
 export type ApiResult =
@@ -48,20 +56,33 @@ const ALLOWED_PARAMS: Record<Endpoint, ReadonlySet<string>> = {
   getstatistic: new Set(['df', 'dt', 'c']),
 };
 
-const HEADER_SAFE_KEY = /^[\x21-\x7e]+$/;
+const HEADER_SAFE_KEY = /^[\x21-\x7e]{16,}$/;
 const SYSTEM_ID = /^\d+$/;
 
 export function createFetchTransport(fetchImpl: typeof fetch = fetch): Transport {
-  return async (url, headers, signal, onRateLimit) => {
+  return async (url, headers, signal, onHead) => {
     const response = await fetchImpl(url, { method: 'GET', headers, signal, redirect: 'error' });
     const rateLimit = parseRateLimitHeaders(response.headers);
-    onRateLimit?.(rateLimit);
+    const exhausted = headersShowExhausted(response.headers);
+    onHead?.({ status: response.status, rateLimit, exhausted });
     const body = await response.text();
-    return { status: response.status, body, rateLimit };
+    return { status: response.status, body, rateLimit, exhausted };
   };
 }
 
 const TIMED_OUT = Symbol('timed out');
+
+// The body (and so any "exceed" text) is unknown, so any 403 or 429 counts as the rate limit.
+function failedReadCode(head: ResponseHead | null, fallback: 'network' | 'timeout') {
+  return head !== null && (head.status === 403 || head.status === 429) ? 'rate_limited' : fallback;
+}
+
+function copyHead(head: unknown): ResponseHead | null {
+  if (typeof head !== 'object' || head === null) return null;
+  const { status, rateLimit, exhausted } = head as Record<string, unknown>;
+  if (typeof status !== 'number') return null;
+  return { status, rateLimit: sanitizeRateLimit(rateLimit), exhausted: exhausted === true };
+}
 
 export function createHttpClient(opts: {
   apiKey: string;
@@ -91,21 +112,30 @@ export function createHttpClient(opts: {
       'X-Pvoutput-SystemId': systemId,
       'X-Rate-Limit': '1',
     };
-    let seenRateLimit: RateLimitHeaders | null = null;
-    const onRateLimit = (rl: RateLimitHeaders | null) => {
-      seenRateLimit = rl;
+    let head: ResponseHead | null = null;
+    const onHead = (h: ResponseHead) => {
+      head = copyHead(h);
     };
     let result: RawResponse | typeof TIMED_OUT;
     try {
-      result = await Promise.race([transport(url, headers, controller.signal, onRateLimit), timeout]);
+      result = await Promise.race([transport(url, headers, controller.signal, onHead), timeout]);
     } catch {
       // Always a fresh error without cause: transport errors can carry the request, its headers and so the key.
-      throw new PvoutputError(controller.signal.aborted ? 'timeout' : 'network', endpoint, seenRateLimit);
+      const code = failedReadCode(head, controller.signal.aborted ? 'timeout' : 'network');
+      throw new PvoutputError(code, endpoint, (head as ResponseHead | null)?.rateLimit ?? null);
     } finally {
       clearTimeout(timer);
     }
-    if (result === TIMED_OUT) throw new PvoutputError('timeout', endpoint, seenRateLimit);
-    return result;
+    if (result === TIMED_OUT) {
+      throw new PvoutputError(failedReadCode(head, 'timeout'), endpoint, (head as ResponseHead | null)?.rateLimit ?? null);
+    }
+    const rateLimit = sanitizeRateLimit(result.rateLimit);
+    return {
+      status: result.status,
+      body: String(result.body),
+      rateLimit,
+      exhausted: result.exhausted === true || rateLimit?.remaining === 0,
+    };
   }
 
   return {
@@ -126,7 +156,7 @@ export function createHttpClient(opts: {
         if (raw.body.includes(apiKey)) throw new PvoutputError('unparsable', endpoint, raw.rateLimit);
         return { kind: 'ok', body: raw.body, rateLimit: raw.rateLimit };
       }
-      const mapped = mapError(endpoint, raw.status, raw.body, raw.rateLimit);
+      const mapped = mapError(endpoint, raw.status, raw.body, raw.rateLimit, raw.exhausted);
       if (mapped === 'nodata') return { kind: 'nodata', rateLimit: raw.rateLimit };
       throw mapped;
     },

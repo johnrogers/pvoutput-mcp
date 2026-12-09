@@ -29,8 +29,11 @@ export function parseStatistic(body: string, opts: { consumption: boolean }): St
   const records = splitRecords(body);
   const fields = records[0];
   if (fields === undefined) return null;
-  const r = new FieldReader('getstatistic', fields, opts.consumption ? CONSUMPTION_FIELDS : PLAIN_FIELDS);
-  const consumption = (index: number) => (opts.consumption ? r.number(index) : null);
+  const r = new FieldReader('getstatistic', fields, PLAIN_FIELDS);
+  // A c=1 reply may be the plain 11 fields (generation-only systems, unverified); anything between is truncated.
+  const hasConsumption = opts.consumption && fields.length !== PLAIN_FIELDS;
+  if (hasConsumption && fields.length < CONSUMPTION_FIELDS) throw r.unparsable();
+  const consumption = (index: number) => (hasConsumption ? r.number(index) : null);
   if (records.length > 1) throw r.unparsable();
   return {
     generated_wh: r.number(0),

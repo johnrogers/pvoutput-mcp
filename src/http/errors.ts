@@ -1,3 +1,4 @@
+import { sanitizeRateLimit } from '../parse/rateLimit.js';
 import type { Endpoint, RateLimitHeaders } from './client.js';
 
 export type PvoutputErrorCode =
@@ -16,7 +17,7 @@ const MESSAGES: Record<MessageKey, string> = {
   unauthorized:
     'PVOutput rejected the API key or system id (HTTP 401). Check that API access is enabled, that Save was clicked after creating the key, and that the key belongs to this system.',
   forbidden: 'PVOutput refused this request (HTTP 403).',
-  rate_limited: 'PVOutput rate limit reached (HTTP 403).',
+  rate_limited: 'PVOutput rate limit reached.',
   bad_request: 'PVOutput rejected the request as invalid.',
   server: 'PVOutput returned a server error.',
   redirect: 'PVOutput answered with a redirect, which is refused.',
@@ -40,7 +41,7 @@ export class PvoutputError extends Error {
     this.name = 'PvoutputError';
     this.code = code;
     this.endpoint = endpoint;
-    this.rateLimit = rateLimit === null ? null : { ...rateLimit };
+    this.rateLimit = sanitizeRateLimit(rateLimit);
   }
 }
 
@@ -49,12 +50,13 @@ export function mapError(
   status: number,
   body: string,
   rl: RateLimitHeaders | null,
+  exhausted: boolean = rl?.remaining === 0,
 ): PvoutputError | 'nodata' {
   if (status === 400 && body.trim() === NO_DATA_TEXTS[endpoint]) return 'nodata';
   if (status === 401) return new PvoutputError('unauthorized', endpoint, rl);
   if (status === 403) {
     // The 403 texts are unverified, so fail closed: blocking getstatistic until the reset costs little.
-    const rateLimited = endpoint === 'getstatistic' || /exceed/i.test(body) || rl?.remaining === 0;
+    const rateLimited = endpoint === 'getstatistic' || /exceed/i.test(body) || exhausted;
     return new PvoutputError(rateLimited ? 'rate_limited' : 'forbidden', endpoint, rl);
   }
   if (status === 429) return new PvoutputError('rate_limited', endpoint, rl);
