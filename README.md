@@ -12,7 +12,7 @@ It only reads data. It never uploads, edits or deletes anything in PVOutput, and
 ## Requirements
 
 - Node.js 22.13 or later.
-- A PVOutput System Id and an API key. In PVOutput, open **Settings**, turn on **API Access**, create a key and click **Save** (a new key is rejected until you save). A dedicated read-only key for this server is recommended.
+- A PVOutput System Id and an API key. Log in to pvoutput.org and open Settings (https://pvoutput.org/account.jsp). Under API Settings, set API Access to Enabled, generate a read-only key, and click Save. Your System Id is listed on the same page under Registered Systems. A read-only key is recommended because this server never writes; a new key is rejected until you click Save.
 
 ## Quick start
 
@@ -30,9 +30,11 @@ npm run build
 node dist/cli.js setup
 ```
 
-Setup asks for your System Id and API key (the key is not shown as you type), checks them with one PVOutput call, and shows the system it found. It saves the key in your operating system's secret store (macOS Keychain, Windows Credential Manager, or a Secret Service such as gnome-keyring on Linux). If PVOutput has no time zone for the system, setup asks for one.
+Setup asks for your System Id and read-only API key (the key is not shown as you type), checks them with one PVOutput call, and shows the system it found. It saves the key in your operating system's secret store (macOS Keychain, Windows Credential Manager, or a Secret Service such as gnome-keyring on Linux). If PVOutput has no time zone for the system, setup asks for one.
 
-If `claude` or `codex` is on your PATH, setup offers to register the server with each one. The first system is registered as `pvoutput` and later ones as `pvoutput-<system id>`. If the name is already registered, setup asks before replacing it. From an npm install it registers `npx -y pvoutput-mcp@<version> --system <id>`, pinned to the version you ran; from a local build it registers the absolute paths of `node` and `dist/cli.js`.
+If `claude` or `codex` is on your PATH, setup offers to register the server with each one. The first system is registered as `pvoutput` and later ones as `pvoutput-<system id>`. If the name is already registered, setup asks before replacing it. From an npm install it registers `npx -y pvoutput-mcp@<version> --system <id>`, pinned to the version you ran; from a local build it registers the absolute paths of `node` and `dist/cli.js`, using the `node` on your PATH (such as `/opt/homebrew/bin/node`, which survives upgrades) when it is version 22.13 or later, and otherwise the `node` that ran setup.
+
+Setup needs an interactive terminal, so run it in a normal terminal window, not through another program (such as Claude Code's `!` prefix).
 
 Restart your MCP client afterwards. `pvoutput-mcp --help` lists every command and `pvoutput-mcp --version` prints the version.
 

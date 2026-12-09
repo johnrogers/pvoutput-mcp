@@ -12,7 +12,7 @@ import { cacheDir, stateDir } from './paths.js';
 import { createServer } from './server/server.js';
 import { runCacheClear } from './cli/cacheClear.js';
 import { createIo } from './cli/prompt.js';
-import { detectInstallKind, spawnRunner, which } from './cli/register.js';
+import { detectInstallKind, preferredNodePath, spawnRunner, which } from './cli/register.js';
 import { reportSetupFailure, runSetup } from './cli/setup.js';
 
 const USAGE = `Usage:
@@ -48,9 +48,17 @@ async function serve(argv: string[]): Promise<number | null> {
   return null;
 }
 
+const NEEDS_TERMINAL =
+  'Setup needs an interactive terminal to ask for your System Id and API key; run it in a normal terminal window (not through another program, such as Claude Code\'s ! prefix).';
+
 async function setup(): Promise<number> {
+  if (process.stdin.isTTY !== true) {
+    process.stderr.write(`${NEEDS_TERMINAL}\n`);
+    return 1;
+  }
   const io = createIo(process.stdin, process.stdout);
   const scriptPath = fileURLToPath(new URL('./cli.js', import.meta.url));
+  const installKind = detectInstallKind(scriptPath);
   try {
     return await runSetup(io, {
       secrets: keyringStore(),
@@ -60,8 +68,8 @@ async function setup(): Promise<number> {
       which: (cmd) => which(cmd),
       run: spawnRunner(),
       version: version(),
-      installKind: detectInstallKind(scriptPath),
-      execPath: process.execPath,
+      installKind,
+      execPath: installKind === 'local' ? preferredNodePath(process.execPath, { env: process.env, platform: process.platform }) : process.execPath,
       scriptPath,
       platform: process.platform,
       env: process.env,

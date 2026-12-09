@@ -30,7 +30,11 @@ export function registerTools(server: McpServer, withContext: WithContext): void
         "The PVOutput system's details: name, size, panels, inverter, orientation, tilt, install date, location, time zone and donor status.",
       inputSchema: {},
     },
-    () => withContext(async (_ctx, system) => dataResult({ ...system.info, time_zone: system.tz }, system.meta)),
+    () =>
+      withContext(async (_ctx, system) => {
+        const { timeZone: _reported, ...info } = system.info;
+        return dataResult({ ...info, time_zone: system.tz }, system.meta);
+      }),
   );
 
   server.registerTool(

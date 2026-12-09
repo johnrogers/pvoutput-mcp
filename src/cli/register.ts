@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 export type ClientName = 'claude' | 'codex';
 export type InstallKind = 'npm' | 'local';
@@ -47,6 +47,33 @@ export function strippedEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 export function detectInstallKind(scriptPath: string): InstallKind {
   return /[\\/](node_modules|_npx)[\\/]/.test(scriptPath) ? 'npm' : 'local';
+}
+
+export function nodeVersion(path: string): string | null {
+  try {
+    return execFileSync(path, ['--version'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+function meetsMinimumNode(version: string | null): boolean {
+  const match = /^v(\d+)\.(\d+)\./.exec(version ?? '');
+  if (match === null) return false;
+  const [major, minor] = [Number(match[1]), Number(match[2])];
+  return major > 22 || (major === 22 && minor >= 13);
+}
+
+// process.execPath is the resolved binary (on Homebrew a versioned Cellar path that disappears on upgrade),
+// so register the stable PATH entry instead, unresolved, when it is new enough to run the server.
+export function preferredNodePath(
+  execPath: string,
+  opts: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; probe?: (path: string) => string | null },
+): string {
+  const onPath = which('node', opts.env, opts.platform);
+  if (onPath === null) return execPath;
+  const absolute = resolve(onPath);
+  return meetsMinimumNode((opts.probe ?? nodeVersion)(absolute)) ? absolute : execPath;
 }
 
 export type Runner = (cmd: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number }>;
