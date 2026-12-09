@@ -1,0 +1,102 @@
+import { parseRateLimitHeaders } from '../parse/rateLimit.js';
+import { mapError, PvoutputError } from './errors.js';
+
+export type Endpoint = 'getsystem' | 'getoutput' | 'getstatus' | 'getstatistic';
+
+export interface RateLimitHeaders {
+  remaining: number;
+  limit: number;
+  resetEpochS: number;
+}
+
+export interface RawResponse {
+  status: number;
+  body: string;
+  rateLimit: RateLimitHeaders | null;
+}
+
+export type Transport = (url: URL, headers: Record<string, string>, signal: AbortSignal) => Promise<RawResponse>;
+
+export type ApiResult =
+  | { kind: 'ok'; body: string; rateLimit: RateLimitHeaders | null }
+  | { kind: 'nodata'; rateLimit: RateLimitHeaders | null };
+
+export interface HttpClient {
+  request(endpoint: Endpoint, params: Record<string, string>): Promise<ApiResult>;
+}
+
+const ORIGIN = 'https://pvoutput.org';
+const BASE_URL = `${ORIGIN}/service/r2/`;
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+const ENDPOINT_PATHS: ReadonlyMap<string, string> = new Map<Endpoint, string>([
+  ['getsystem', 'getsystem.jsp'],
+  ['getoutput', 'getoutput.jsp'],
+  ['getstatus', 'getstatus.jsp'],
+  ['getstatistic', 'getstatistic.jsp'],
+]);
+
+export function createFetchTransport(fetchImpl: typeof fetch = fetch): Transport {
+  return async (url, headers, signal) => {
+    const response = await fetchImpl(url, { method: 'GET', headers, signal, redirect: 'error' });
+    const body = await response.text();
+    return { status: response.status, body, rateLimit: parseRateLimitHeaders(response.headers) };
+  };
+}
+
+const TIMED_OUT = Symbol('timed out');
+
+export function createHttpClient(opts: {
+  apiKey: string;
+  systemId: string;
+  transport?: Transport;
+  timeoutMs?: number;
+}): HttpClient {
+  const apiKey = opts.apiKey;
+  const systemId = opts.systemId;
+  const transport = opts.transport ?? createFetchTransport();
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  async function send(endpoint: Endpoint, url: URL): Promise<RawResponse> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve(TIMED_OUT);
+      }, timeoutMs);
+    });
+    const headers = {
+      'X-Pvoutput-Apikey': apiKey,
+      'X-Pvoutput-SystemId': systemId,
+      'X-Rate-Limit': '1',
+    };
+    try {
+      const result = await Promise.race([transport(url, headers, controller.signal), timeout]);
+      if (result === TIMED_OUT) throw new PvoutputError('timeout', endpoint, null);
+      return result;
+    } catch (e) {
+      if (e instanceof PvoutputError) throw e;
+      // Re-thrown without cause: fetch errors can carry the request, its headers and so the key.
+      throw new PvoutputError(controller.signal.aborted ? 'timeout' : 'network', endpoint, null);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    async request(endpoint, params) {
+      const path = ENDPOINT_PATHS.get(endpoint);
+      if (path === undefined) throw new TypeError('Unsupported PVOutput endpoint');
+      const url = new URL(path, BASE_URL);
+      if (url.origin !== ORIGIN) throw new TypeError('Unsupported PVOutput endpoint');
+      for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
+
+      const raw = await send(endpoint, url);
+      if (raw.status === 200) return { kind: 'ok', body: raw.body, rateLimit: raw.rateLimit };
+      const mapped = mapError(endpoint, raw.status, raw.body, raw.rateLimit);
+      if (mapped === 'nodata') return { kind: 'nodata', rateLimit: raw.rateLimit };
+      throw mapped;
+    },
+  };
+}
