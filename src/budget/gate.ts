@@ -46,6 +46,8 @@ const HOUR_S = 3600;
 const FALLBACK_GRACE_S = 60;
 // PVOutput resets at the top of the next hour; allow some clock skew either side.
 const MAX_RESET_AHEAD_S = HOUR_S + 300;
+// A known window is kept this long past its reset, in case the local clock runs ahead of PVOutput's.
+const CLOCK_SKEW_S = 60;
 
 function nextTopOfHour(nowS: number): number {
   return (Math.floor(nowS / HOUR_S) + 1) * HOUR_S;
@@ -57,7 +59,12 @@ function statLimit(limit: number): number {
 
 function plausible(rl: RateLimitHeaders | null, nowS: number): RateLimitHeaders | null {
   if (rl === null) return null;
-  return rl.resetEpochS > nowS && rl.resetEpochS <= nowS + MAX_RESET_AHEAD_S ? rl : null;
+  return rl.resetEpochS > nowS - CLOCK_SKEW_S && rl.resetEpochS <= nowS + MAX_RESET_AHEAD_S ? rl : null;
+}
+
+function windowEndS(s: BudgetSnapshot): number | null {
+  if (s.windowResetS === null) return null;
+  return s.windowKnown ? s.windowResetS + CLOCK_SKEW_S : s.windowResetS;
 }
 
 type Row = {
@@ -96,10 +103,11 @@ export class BudgetGate {
       });
       if (s.blockedUntilS > nowS) return denied('blocked', s.blockedUntilS);
       if (kind === 'stat' && s.statBlockedUntilS > nowS) return denied('stat_blocked', s.statBlockedUntilS);
-      if (s.windowResetS === null || s.windowResetS <= nowS) {
+      const end = windowEndS(s);
+      if (end === null || end <= nowS) {
         Object.assign(s, { windowResetS: nextTopOfHour(nowS), windowKnown: false, remaining: ASSUMED_LIMIT, limit: ASSUMED_LIMIT, statUsed: 0 });
       }
-      const windowEnd = s.windowResetS!;
+      const windowEnd = windowEndS(s)!;
       if (s.remaining <= this.#reserve) {
         this.#save(s);
         return denied('budget', windowEnd);
@@ -126,15 +134,16 @@ export class BudgetGate {
       if (outcome.error?.code === 'rate_limited') {
         const statOnly = reservation.kind === 'stat' && outcome.error.quotaScope === 'stat';
         // Without counters we can't tell whether the main quota is also spent, so block everything.
-        if (statOnly && rl !== null && rl.remaining > this.#reserve && s.windowResetS !== null) {
-          s.statBlockedUntilS = Math.max(s.statBlockedUntilS, s.windowResetS);
+        const end = windowEndS(s);
+        if (statOnly && rl !== null && rl.remaining > this.#reserve && end !== null) {
+          s.statBlockedUntilS = Math.max(s.statBlockedUntilS, end);
           s.statUsed = statLimit(s.limit);
         } else {
           blockMain = true;
         }
       }
       if (blockMain) {
-        const until = rl?.resetEpochS ?? nextTopOfHour(nowS) + FALLBACK_GRACE_S;
+        const until = rl !== null ? rl.resetEpochS + CLOCK_SKEW_S : nextTopOfHour(nowS) + FALLBACK_GRACE_S;
         s.remaining = 0;
         s.blockedUntilS = Math.max(s.blockedUntilS, until);
       }
