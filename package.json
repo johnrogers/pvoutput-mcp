@@ -2,6 +2,14 @@
   "name": "pvoutput-mcp",
   "version": "0.0.0",
   "description": "Read-only MCP server for PVOutput.org",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "pvoutput",
+    "solar",
+    "claude",
+    "codex"
+  ],
   "private": true,
   "license": "MIT",
   "type": "module",
