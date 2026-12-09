@@ -34,7 +34,7 @@ export function resolveCredentials(
   }
   const key = env.PVOUTPUT_API_KEY;
   const systemId = env.PVOUTPUT_SYSTEM_ID;
-  if (!key || !systemId) return { error: 'not_configured' };
+  if (!key || !systemId || !/^\d+$/.test(systemId)) return { error: 'not_configured' };
   return { systemId, source: 'env', tzOverride: env.PVOUTPUT_TZ || null, apiKey: () => key };
 }
 

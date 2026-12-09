@@ -5,6 +5,7 @@ import { isValidTimeZone } from '../config/timezone.js';
 import { listSystems, saveSystem } from '../db/state.js';
 import type { Transport } from '../http/client.js';
 import { PvoutputError } from '../http/errors.js';
+import { log } from '../log.js';
 import type { SystemInfo } from '../parse/system.js';
 import { createStoreContext } from '../session.js';
 import { getSystemInfo } from '../store/systemInfo.js';
@@ -43,11 +44,16 @@ const MAX_ATTEMPTS = 3;
 const SYSTEM_ID = /^\d+$/;
 const API_KEY = /^[\x21-\x7e]{16,}$/;
 
-const NO_SECRET_STORE = [
-  'No persistent secret store is available on this machine (on Linux, setup needs a Secret Service such as gnome-keyring or KWallet).',
+const ENV_FALLBACK = [
   'Nothing was saved. Instead, start the server with the environment variables PVOUTPUT_API_KEY and PVOUTPUT_SYSTEM_ID (and PVOUTPUT_TZ if needed);',
   'see "Environment variables" in the README. They are stored in plain text, so use a dedicated read-only key.',
 ].join('\n');
+
+const NO_SECRET_STORE = `No persistent secret store is available on this machine (on Linux, setup needs a Secret Service such as gnome-keyring or KWallet).\n${ENV_FALLBACK}`;
+
+const SAVE_FAILED = `Could not save the API key to the system secret store (it may be locked, or access was denied).\n${ENV_FALLBACK}`;
+
+const CANCELLED = 'Setup was cancelled.';
 
 const UNAUTHORIZED_HELP = [
   'PVOutput rejected that System Id and API key (HTTP 401). The usual causes:',
@@ -103,8 +109,8 @@ async function validate(io: Io, deps: SetupDeps): Promise<{ systemId: string; ap
       reserve: deps.reserve,
     });
     try {
-      const { info, meta } = await getSystemInfo(ctx);
-      if (info !== null) return { systemId, apiKey, info };
+      const { info, meta } = await getSystemInfo(ctx, { refresh: true });
+      if (info !== null && !meta.stale) return { systemId, apiKey, info };
       io.out(`Could not read the system details from PVOutput. ${meta.warnings.join('. ')}`);
       return 1;
     } catch (e) {
@@ -129,7 +135,13 @@ async function register(io: Io, deps: SetupDeps, client: ClientName, path: strin
       io.out(`Left the existing "${name}" registration in ${label} unchanged.`);
       return;
     }
-    await deps.run(path, removeArgs(client, name), env);
+    if ((await deps.run(path, removeArgs(client, name), env)).code !== 0) {
+      const add = registrationArgs(client, { ...deps, name, systemId });
+      io.out(`${label} could not remove the existing "${name}" (it may be registered in another scope). To replace it, run:`);
+      io.out(`  ${displayCommand([client, 'mcp', 'remove', name])}`);
+      io.out(`  ${displayCommand([client, ...add])}`);
+      return;
+    }
   }
   const args = registrationArgs(client, { ...deps, name, systemId });
   const { code } = await deps.run(path, args, env);
@@ -138,6 +150,20 @@ async function register(io: Io, deps: SetupDeps, client: ClientName, path: strin
 }
 
 export async function runSetup(io: Io, deps: SetupDeps): Promise<number> {
+  try {
+    return await setup(io, deps);
+  } catch (e) {
+    if (e instanceof Error && e.message === CANCELLED) {
+      io.out(CANCELLED);
+    } else {
+      log('error', `setup failed: ${e instanceof Error ? e.name : 'unknown error'}`);
+      io.out('Setup failed unexpectedly.');
+    }
+    return 1;
+  }
+}
+
+async function setup(io: Io, deps: SetupDeps): Promise<number> {
   io.out('Set up the PVOutput MCP server. You need your PVOutput System Id and an API key with API access enabled.');
   if (!deps.secrets.isPersistent()) {
     io.out(NO_SECRET_STORE);
@@ -163,7 +189,7 @@ export async function runSetup(io: Io, deps: SetupDeps): Promise<number> {
   try {
     deps.secrets.set(systemId, apiKey);
   } catch {
-    io.out(NO_SECRET_STORE);
+    io.out(deps.platform === 'linux' ? NO_SECRET_STORE : SAVE_FAILED);
     return 1;
   }
   saveSystem(deps.stateDb, { systemId, tzOverride, addedAtMs: deps.clock() });

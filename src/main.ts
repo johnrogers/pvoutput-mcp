@@ -67,9 +67,6 @@ async function setup(): Promise<number> {
       env: process.env,
       reserve: reserveFromEnv(process.env),
     });
-  } catch (e) {
-    io.out(e instanceof Error && e.message === 'Setup was cancelled.' ? e.message : 'Setup failed unexpectedly.');
-    return 1;
   } finally {
     io.close();
   }
