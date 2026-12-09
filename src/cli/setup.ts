@@ -153,14 +153,18 @@ export async function runSetup(io: Io, deps: SetupDeps): Promise<number> {
   try {
     return await setup(io, deps);
   } catch (e) {
-    if (e instanceof Error && e.message === CANCELLED) {
-      io.out(CANCELLED);
-    } else {
-      log('error', `setup failed: ${e instanceof Error ? e.name : 'unknown error'}`);
-      io.out('Setup failed unexpectedly.');
-    }
-    return 1;
+    return reportSetupFailure(io, e);
   }
+}
+
+export function reportSetupFailure(io: Io, e: unknown): number {
+  if (e instanceof Error && e.message === CANCELLED) {
+    io.out(CANCELLED);
+  } else {
+    log('error', `setup failed: ${e instanceof Error ? e.name : 'unknown error'}`);
+    io.out('Setup failed unexpectedly.');
+  }
+  return 1;
 }
 
 async function setup(io: Io, deps: SetupDeps): Promise<number> {

@@ -13,7 +13,7 @@ import { createServer } from './server/server.js';
 import { runCacheClear } from './cli/cacheClear.js';
 import { createIo } from './cli/prompt.js';
 import { detectInstallKind, spawnRunner, which } from './cli/register.js';
-import { runSetup } from './cli/setup.js';
+import { reportSetupFailure, runSetup } from './cli/setup.js';
 
 const USAGE = `Usage:
   pvoutput-mcp                               Run the MCP server over stdio, with PVOUTPUT_API_KEY and PVOUTPUT_SYSTEM_ID
@@ -67,6 +67,8 @@ async function setup(): Promise<number> {
       env: process.env,
       reserve: reserveFromEnv(process.env),
     });
+  } catch (e) {
+    return reportSetupFailure(io, e);
   } finally {
     io.close();
   }
