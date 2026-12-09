@@ -1,5 +1,5 @@
 import { headersShowExhausted, parseRateLimitHeaders, sanitizeRateLimit } from '../parse/rateLimit.js';
-import { mapError, PvoutputError } from './errors.js';
+import { mapError, PvoutputError, type PvoutputErrorCode } from './errors.js';
 
 export type Endpoint = 'getsystem' | 'getoutput' | 'getstatus' | 'getstatistic';
 
@@ -31,8 +31,8 @@ export type Transport = (
 ) => Promise<RawResponse>;
 
 export type ApiResult =
-  | { kind: 'ok'; body: string; rateLimit: RateLimitHeaders | null }
-  | { kind: 'nodata'; rateLimit: RateLimitHeaders | null };
+  | { kind: 'ok'; body: string; rateLimit: RateLimitHeaders | null; exhausted: boolean }
+  | { kind: 'nodata'; rateLimit: RateLimitHeaders | null; exhausted: boolean };
 
 export interface HttpClient {
   request(endpoint: Endpoint, params: Record<string, string>): Promise<ApiResult>;
@@ -73,8 +73,28 @@ export function createFetchTransport(fetchImpl: typeof fetch = fetch): Transport
 const TIMED_OUT = Symbol('timed out');
 
 // The body (and so any "exceed" text) is unknown, so any 403 or 429 counts as the rate limit.
-function failedReadCode(head: ResponseHead | null, fallback: 'network' | 'timeout') {
-  return head !== null && (head.status === 403 || head.status === 429) ? 'rate_limited' : fallback;
+function failedReadCode(head: ResponseHead | null, fallback: 'network' | 'timeout'): PvoutputErrorCode {
+  if (head === null) return fallback;
+  if (head.status === 403 || head.status === 429) return 'rate_limited';
+  if (head.status === 401) return 'unauthorized';
+  if (head.status >= 500) return 'server';
+  return fallback;
+}
+
+function failedRead(endpoint: Endpoint, head: ResponseHead | null, fallback: 'network' | 'timeout'): PvoutputError {
+  return new PvoutputError(failedReadCode(head, fallback), endpoint, head?.rateLimit ?? null, { exhausted: head?.exhausted });
+}
+
+function normalizeResponse(result: unknown): RawResponse | null {
+  try {
+    if (typeof result !== 'object' || result === null) return null;
+    const { status, body, rateLimit: reported, exhausted } = result as Record<string, unknown>;
+    if (typeof status !== 'number' || !Number.isInteger(status) || typeof body !== 'string') return null;
+    const rateLimit = sanitizeRateLimit(reported);
+    return { status, body, rateLimit, exhausted: exhausted === true || rateLimit?.remaining === 0 };
+  } catch {
+    return null;
+  }
 }
 
 function copyHead(head: unknown): ResponseHead | null {
@@ -116,26 +136,20 @@ export function createHttpClient(opts: {
     const onHead = (h: ResponseHead) => {
       head = copyHead(h);
     };
-    let result: RawResponse | typeof TIMED_OUT;
+    let raw: RawResponse | null | typeof TIMED_OUT;
     try {
-      result = await Promise.race([transport(url, headers, controller.signal, onHead), timeout]);
+      const result = await Promise.race([transport(url, headers, controller.signal, onHead), timeout]);
+      // Read inside the guard: a transport's getters can throw errors that carry the request headers.
+      raw = result === TIMED_OUT ? TIMED_OUT : normalizeResponse(result);
     } catch {
       // Always a fresh error without cause: transport errors can carry the request, its headers and so the key.
-      const code = failedReadCode(head, controller.signal.aborted ? 'timeout' : 'network');
-      throw new PvoutputError(code, endpoint, (head as ResponseHead | null)?.rateLimit ?? null);
+      throw failedRead(endpoint, head, controller.signal.aborted ? 'timeout' : 'network');
     } finally {
       clearTimeout(timer);
     }
-    if (result === TIMED_OUT) {
-      throw new PvoutputError(failedReadCode(head, 'timeout'), endpoint, (head as ResponseHead | null)?.rateLimit ?? null);
-    }
-    const rateLimit = sanitizeRateLimit(result.rateLimit);
-    return {
-      status: result.status,
-      body: String(result.body),
-      rateLimit,
-      exhausted: result.exhausted === true || rateLimit?.remaining === 0,
-    };
+    if (raw === TIMED_OUT) throw failedRead(endpoint, head, 'timeout');
+    if (raw === null) throw new PvoutputError('unparsable', endpoint, null, { exhausted: (head as ResponseHead | null)?.exhausted });
+    return raw;
   }
 
   return {
@@ -153,11 +167,11 @@ export function createHttpClient(opts: {
 
       const raw = await send(endpoint, url);
       if (raw.status === 200) {
-        if (raw.body.includes(apiKey)) throw new PvoutputError('unparsable', endpoint, raw.rateLimit);
-        return { kind: 'ok', body: raw.body, rateLimit: raw.rateLimit };
+        if (raw.body.includes(apiKey)) throw new PvoutputError('unparsable', endpoint, raw.rateLimit, { exhausted: raw.exhausted });
+        return { kind: 'ok', body: raw.body, rateLimit: raw.rateLimit, exhausted: raw.exhausted === true };
       }
       const mapped = mapError(endpoint, raw.status, raw.body, raw.rateLimit, raw.exhausted);
-      if (mapped === 'nodata') return { kind: 'nodata', rateLimit: raw.rateLimit };
+      if (mapped === 'nodata') return { kind: 'nodata', rateLimit: raw.rateLimit, exhausted: raw.exhausted === true };
       throw mapped;
     },
   };

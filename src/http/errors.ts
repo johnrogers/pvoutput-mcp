@@ -35,13 +35,21 @@ export class PvoutputError extends Error {
   readonly code: PvoutputErrorCode;
   readonly endpoint: Endpoint;
   readonly rateLimit: RateLimitHeaders | null;
+  /** X-Rate-Limit-Remaining was 0: the main quota is spent, even when the full counter set is missing. */
+  readonly exhausted: boolean;
 
-  constructor(code: PvoutputErrorCode, endpoint: Endpoint, rateLimit: RateLimitHeaders | null, messageKey: MessageKey = code) {
-    super(`${MESSAGES[messageKey]} (${endpoint})`);
+  constructor(
+    code: PvoutputErrorCode,
+    endpoint: Endpoint,
+    rateLimit: RateLimitHeaders | null,
+    opts: { exhausted?: boolean; messageKey?: MessageKey } = {},
+  ) {
+    super(`${MESSAGES[opts.messageKey ?? code]} (${endpoint})`);
     this.name = 'PvoutputError';
     this.code = code;
     this.endpoint = endpoint;
     this.rateLimit = sanitizeRateLimit(rateLimit);
+    this.exhausted = opts.exhausted === true || this.rateLimit?.remaining === 0;
   }
 }
 
@@ -53,14 +61,15 @@ export function mapError(
   exhausted: boolean = rl?.remaining === 0,
 ): PvoutputError | 'nodata' {
   if (status === 400 && body.trim() === NO_DATA_TEXTS[endpoint]) return 'nodata';
-  if (status === 401) return new PvoutputError('unauthorized', endpoint, rl);
+  const opts = { exhausted };
+  if (status === 401) return new PvoutputError('unauthorized', endpoint, rl, opts);
   if (status === 403) {
     // The 403 texts are unverified, so fail closed: blocking getstatistic until the reset costs little.
     const rateLimited = endpoint === 'getstatistic' || /exceed/i.test(body) || exhausted;
-    return new PvoutputError(rateLimited ? 'rate_limited' : 'forbidden', endpoint, rl);
+    return new PvoutputError(rateLimited ? 'rate_limited' : 'forbidden', endpoint, rl, opts);
   }
-  if (status === 429) return new PvoutputError('rate_limited', endpoint, rl);
-  if (status >= 300 && status < 400) return new PvoutputError('network', endpoint, rl, 'redirect');
-  if (status >= 400 && status < 500) return new PvoutputError('bad_request', endpoint, rl);
-  return new PvoutputError('server', endpoint, rl);
+  if (status === 429) return new PvoutputError('rate_limited', endpoint, rl, opts);
+  if (status >= 300 && status < 400) return new PvoutputError('network', endpoint, rl, { ...opts, messageKey: 'redirect' });
+  if (status >= 400 && status < 500) return new PvoutputError('bad_request', endpoint, rl, opts);
+  return new PvoutputError('server', endpoint, rl, opts);
 }
