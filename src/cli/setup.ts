@@ -54,7 +54,7 @@ const NO_SECRET_STORE = `No persistent secret store is available on this machine
 const SAVE_FAILED = `Could not save the API key to the system secret store (it may be locked, or access was denied).\n${ENV_FALLBACK}`;
 
 export const KEY_INSTRUCTIONS =
-  'Log in to pvoutput.org and open Settings (https://pvoutput.org/account.jsp). Under API Settings, set API Access to Enabled, generate a read-only key, and click Save. Your System Id is listed on the same page under Registered Systems.';
+  'Log in to pvoutput.org and open Settings (https://pvoutput.org/account.jsp). In the API section, set API Access to Enabled, create a Read Only Key, and click Save. Your System Id is listed on the same page under Registered Systems.';
 
 const CANCELLED = 'Setup was cancelled.';
 

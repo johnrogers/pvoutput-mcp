@@ -12,7 +12,7 @@ It only reads data. It never uploads, edits or deletes anything in PVOutput, and
 ## Requirements
 
 - Node.js 22.13 or later.
-- A PVOutput System Id and an API key. Log in to pvoutput.org and open Settings (https://pvoutput.org/account.jsp). Under API Settings, set API Access to Enabled, generate a read-only key, and click Save. Your System Id is listed on the same page under Registered Systems. A read-only key is recommended because this server never writes; a new key is rejected until you click Save.
+- A PVOutput System Id and an API key. Log in to pvoutput.org and open Settings (https://pvoutput.org/account.jsp). In the API section, set API Access to Enabled, create a Read Only Key, and click Save. Your System Id is listed on the same page under Registered Systems. A read-only key is recommended because this server never writes; a new key is rejected until you click Save.
 
 ## Quick start
 
