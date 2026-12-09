@@ -53,6 +53,9 @@ const NO_SECRET_STORE = `No persistent secret store is available on this machine
 
 const SAVE_FAILED = `Could not save the API key to the system secret store (it may be locked, or access was denied).\n${ENV_FALLBACK}`;
 
+export const KEY_INSTRUCTIONS =
+  'Log in to pvoutput.org and open Settings (https://pvoutput.org/account.jsp). Under API Settings, set API Access to Enabled, generate a read-only key, and click Save. Your System Id is listed on the same page under Registered Systems.';
+
 const CANCELLED = 'Setup was cancelled.';
 
 const UNAUTHORIZED_HELP = [
@@ -93,7 +96,7 @@ async function validate(io: Io, deps: SetupDeps): Promise<{ systemId: string; ap
     const systemId = await askUntil(io, 'PVOutput System Id: ', (s) => SYSTEM_ID.test(s), 'The System Id is a number; PVOutput shows it on the Settings page.');
     const apiKey = await askUntil(
       io,
-      'PVOutput API key (input hidden): ',
+      'PVOutput read-only API key: ',
       (s) => API_KEY.test(s),
       'That does not look like a PVOutput API key (it is 40 characters, from the Settings page). Try again.',
       true,
@@ -168,7 +171,9 @@ export function reportSetupFailure(io: Io, e: unknown): number {
 }
 
 async function setup(io: Io, deps: SetupDeps): Promise<number> {
-  io.out('Set up the PVOutput MCP server. You need your PVOutput System Id and an API key with API access enabled.');
+  io.out(
+    `Set up the PVOutput MCP server. You need your PVOutput System Id and an API key. ${KEY_INSTRUCTIONS} A read-only key is recommended because this server never writes.`,
+  );
   if (!deps.secrets.isPersistent()) {
     io.out(NO_SECRET_STORE);
     return 1;
