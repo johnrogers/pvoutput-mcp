@@ -1,5 +1,6 @@
 import type { BudgetGate, Denied, QuotaKind, SettleOutcome } from '../budget/gate.js';
 import type { ApiResult, Endpoint, HttpClient } from './client.js';
+import { log } from '../log.js';
 import { PvoutputError } from './errors.js';
 
 export type GatedResult = ApiResult | Denied;
@@ -29,7 +30,12 @@ export function createGatedClient(http: HttpClient, gate: BudgetGate): GatedClie
         }
         throw e;
       } finally {
-        gate.settle(reservation, outcome);
+        // The reservation is already counted as spent, so a failed settle errs on the safe side.
+        try {
+          gate.settle(reservation, outcome);
+        } catch (e) {
+          log('error', `could not record the rate-limit outcome: ${e instanceof Error ? e.message : 'unknown error'}`);
+        }
       }
     },
     retryAfterMs(endpoint) {
