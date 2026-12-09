@@ -73,7 +73,7 @@ export function createFetchTransport(fetchImpl: typeof fetch = fetch): Transport
 const TIMED_OUT = Symbol('timed out');
 
 // The body (and so any "exceed" text) is unknown, so any 403 or 429 counts as the rate limit.
-function failedReadCode(head: ResponseHead | null, fallback: 'network' | 'timeout'): PvoutputErrorCode {
+function failedReadCode(head: ResponseHead | null, fallback: 'network' | 'timeout' | 'unparsable'): PvoutputErrorCode {
   if (head === null) return fallback;
   if (head.status === 403 || head.status === 429) return 'rate_limited';
   if (head.status === 401) return 'unauthorized';
@@ -81,7 +81,7 @@ function failedReadCode(head: ResponseHead | null, fallback: 'network' | 'timeou
   return fallback;
 }
 
-function failedRead(endpoint: Endpoint, head: ResponseHead | null, fallback: 'network' | 'timeout'): PvoutputError {
+function failedRead(endpoint: Endpoint, head: ResponseHead | null, fallback: 'network' | 'timeout' | 'unparsable'): PvoutputError {
   return new PvoutputError(failedReadCode(head, fallback), endpoint, head?.rateLimit ?? null, { exhausted: head?.exhausted });
 }
 
@@ -148,8 +148,14 @@ export function createHttpClient(opts: {
       clearTimeout(timer);
     }
     if (raw === TIMED_OUT) throw failedRead(endpoint, head, 'timeout');
-    if (raw === null) throw new PvoutputError('unparsable', endpoint, null, { exhausted: (head as ResponseHead | null)?.exhausted });
-    return raw;
+    const reported = head as ResponseHead | null;
+    if (raw === null) throw failedRead(endpoint, reported, 'unparsable');
+    if (reported === null) return raw;
+    return {
+      ...raw,
+      rateLimit: raw.rateLimit ?? reported.rateLimit,
+      exhausted: raw.exhausted === true || reported.exhausted,
+    };
   }
 
   return {
