@@ -9,6 +9,8 @@ A read-only [MCP](https://modelcontextprotocol.io) server for your own [PVOutput
 
 It only reads data. It never uploads, edits or deletes anything in PVOutput, and it stays well inside PVOutput's rate limits.
 
+This is an unofficial project, not made or supported by PVOutput.org.
+
 ## Requirements
 
 - Node.js 22.13 or later.
@@ -20,10 +22,10 @@ It only reads data. It never uploads, edits or deletes anything in PVOutput, and
 npx pvoutput-mcp setup
 ```
 
-While the package is unpublished, build it from a clone instead:
+To run from source instead:
 
 ```sh
-git clone <this repository>
+git clone https://github.com/johnrogers/pvoutput-mcp.git
 cd pvoutput-mcp
 npm ci
 npm run build
@@ -32,7 +34,7 @@ node dist/cli.js setup
 
 Setup asks for your System Id and read-only API key (the key is not shown as you type), checks them with one PVOutput call, and shows the system it found. It saves the key in your operating system's secret store (macOS Keychain, Windows Credential Manager, or a Secret Service such as gnome-keyring on Linux). If PVOutput has no time zone for the system, setup asks for one.
 
-If `claude` or `codex` is on your PATH, setup offers to register the server with each one. The first system is registered as `pvoutput` and later ones as `pvoutput-<system id>`. If the name is already registered, setup asks before replacing it. From an npm install it registers `npx -y pvoutput-mcp@<version> --system <id>`, pinned to the version you ran; from a local build it registers the absolute paths of `node` and `dist/cli.js`, using the `node` on your PATH (such as `/opt/homebrew/bin/node`, which survives upgrades) when it is version 22.13 or later, and otherwise the `node` that ran setup.
+If `claude` or `codex` is on your PATH, setup offers to register the server with each one. The first system is registered as `pvoutput` and later ones as `pvoutput-<system id>`. If the name is already registered, setup asks before replacing it. It registers `npx -y pvoutput-mcp@<version> --system <id>`, pinned to the version you ran, or for a build from source, the absolute paths of `node` and `dist/cli.js`.
 
 Setup needs an interactive terminal, so run it in a normal terminal window, not through another program (such as Claude Code's `!` prefix).
 

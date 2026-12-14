@@ -1,6 +1,6 @@
 {
   "name": "pvoutput-mcp",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Read-only MCP server for PVOutput.org",
   "keywords": [
     "mcp",
@@ -10,8 +10,16 @@
     "claude",
     "codex"
   ],
-  "private": true,
+  "author": "John Rogers",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johnrogers/pvoutput-mcp.git"
+  },
+  "homepage": "https://github.com/johnrogers/pvoutput-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/johnrogers/pvoutput-mcp/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.13"
